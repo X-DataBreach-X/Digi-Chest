@@ -31,6 +31,22 @@ const defaultRegion: Region = {
   longitudeDelta: 0.05,
 };
 
+type Coordinate = {
+  latitude: number;
+  longitude: number;
+};
+
+function distanceInMeters(
+  first: Coordinate,
+  second: Coordinate,
+) {
+  const latitudeMeters = (first.latitude - second.latitude) * 111_000;
+
+  const longitudeMeters = (first.longitude - second.longitude) * 111_000 * Math.cos((first.latitude * Math.PI) / 180);
+
+  return Math.hypot(latitudeMeters, longitudeMeters);
+}
+
 export default function MapScreen() {
   const mapRef = useRef<MapView | null>(null);
   const headingRef = useRef<number | null>(null);
@@ -39,12 +55,10 @@ export default function MapScreen() {
   const [permissionGranted, setPermissionGranted] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
 
-  const nativeUserCoordinate = useRef<{
-    latitude: number;
-    longitude: number;
-  } | null>(null);
+  const nativeUserCoordinate = useRef<Coordinate | null>(null);
+  const lastCenteredCoordinate = useRef<Coordinate | null>(null);
 
-  function handleNativeUserLocationChange(event: UserLocationChangeEvent) {
+  function handleNativeUserLocationChange(event: UserLocationChangeEvent,) {
     const coordinate = event.nativeEvent.coordinate;
 
     if (!coordinate) {
@@ -57,21 +71,21 @@ export default function MapScreen() {
       return;
     }
 
-    mapRef.current.animateCamera(
-      {
-        center: {
-          latitude: coordinate.latitude,
-          longitude: coordinate.longitude,
-        },
-      },
-      {duration: 1},
-    );
+    const lastCoordinate = lastCenteredCoordinate.current;
+
+    if (
+      lastCoordinate && distanceInMeters(lastCoordinate, coordinate) < 3
+    ) {
+      return;
+    }
+
+    lastCenteredCoordinate.current = coordinate;
+    centerOnUser();
   }
 
   useEffect(() => {
     let isCancelled = false;
     let locationSubscription: Location.LocationSubscription | null = null;
-    let headingSubscription: Location.LocationSubscription | null = null;
 
     async function startLocationTracking() {
       try {
@@ -89,52 +103,9 @@ export default function MapScreen() {
           setPermissionGranted(true);
         }
 
-        headingSubscription = await Location.watchHeadingAsync(
-          (headingData) => {
-            const heading =
-              headingData.trueHeading >= 0
-                ? headingData.trueHeading
-                : headingData.magHeading;
-
-            if (heading < 0 || !mapRef.current) {
-              return;
-            }
-
-            const previousHeading = headingRef.current;
-
-            if (previousHeading === null) {
-              headingRef.current = heading;
-              mapRef.current.animateCamera(
-                { heading },
-                { duration: 100 },
-              );
-              return;
-            }
-
-            const change =
-              ((heading - previousHeading + 540) % 360) - 180;
-
-            if (Math.abs(change) < 0.5) {
-              return;
-            }
-
-            // Smooth noisy compass readings and follow the shortest turn
-            // across the 0/360 degree boundary.
-            const smoothedHeading =
-              (previousHeading + change * 0.2 + 360) % 360;
-
-            headingRef.current = smoothedHeading;
-
-            mapRef.current.animateCamera(
-              { heading: smoothedHeading },
-              { duration: 100 },
-            );
-          },
-        );
-
         const initialLocation =
           await Location.getCurrentPositionAsync({
-            accuracy: Location.Accuracy.High,
+            accuracy: Location.Accuracy.BestForNavigation,
           });
 
         const initialRegion: Region = {
@@ -148,26 +119,56 @@ export default function MapScreen() {
           setUserRegion(initialRegion);
         }
 
-        locationSubscription =
-          await Location.watchPositionAsync(
-            {
-              accuracy: Location.Accuracy.High,
-              timeInterval: 1000,
-              distanceInterval: 3,
-            },
-            (newLocation) => {
-              const newRegion: Region = {
-                latitude: newLocation.coords.latitude,
-                longitude: newLocation.coords.longitude,
-                latitudeDelta: 0.01,
-                longitudeDelta: 0.01,
-              };
+        locationSubscription = await Location.watchPositionAsync(
+          {
+            accuracy: Location.Accuracy.BestForNavigation,
+            timeInterval: 1000,
+            distanceInterval: 5,
+          },
+          (newLocation) => {
+            const speed = newLocation.coords.speed ?? 0;
+            const travelHeading = newLocation.coords.heading ?? -1;
 
-              if (!isCancelled) {
-                setUserRegion(newRegion);
+            if (
+              speed >= 1 && travelHeading >= 0 && mapRef.current
+            ) {
+              const previousHeading = headingRef.current;
+
+              if (previousHeading === null) {
+                headingRef.current = travelHeading;
+
+                mapRef.current.animateCamera(
+                  { heading: travelHeading },
+                  { duration: 150 },
+                );
+              } else {
+                const change = ((travelHeading - previousHeading + 540) % 360) - 180;
+
+                if (Math.abs(change) >= 3) {
+                  const nextHeading = (previousHeading + change * 0.25 + 360) % 360;
+
+                  headingRef.current = nextHeading;
+
+                  mapRef.current.animateCamera(
+                    { heading: nextHeading },
+                    { duration: 150 },
+                  );
+                }
               }
-            },
-          );
+            }
+
+            const newRegion: Region = {
+              latitude: newLocation.coords.latitude,
+              longitude: newLocation.coords.longitude,
+              latitudeDelta: 0.01,
+              longitudeDelta: 0.01,
+            };
+
+            if (!isCancelled) {
+              setUserRegion(newRegion);
+            }
+          },
+        );
 
         if (isCancelled) {
           locationSubscription?.remove();
@@ -184,12 +185,11 @@ export default function MapScreen() {
     return () => {
       isCancelled = true;
       locationSubscription?.remove();
-      headingSubscription?.remove();
     };
   }, []);
 
   useEffect(() => {
-    if (!userRegion || !mapRef.current) {
+    if (!userRegion || !mapRef.current || nativeUserCoordinate.current) {
       return;
     }
 
@@ -210,7 +210,7 @@ export default function MapScreen() {
           longitude: coordinate.longitude,
         },
       },
-      {duration: 1},
+      {duration: 0},
     );
   }
 
@@ -221,7 +221,7 @@ export default function MapScreen() {
       return;
     }
 
-    const hasDrifted = Math.abs(region.latitude - coordinate.latitude) > 0.000001 || Math.abs(region.longitude - coordinate.longitude) > 0.000001;
+    const hasDrifted = distanceInMeters(region, coordinate) > 3;
 
     if (hasDrifted) {
       centerOnUser();
