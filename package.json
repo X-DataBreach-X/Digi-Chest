@@ -17,6 +17,7 @@
     "@tanstack-query-firebase/react": "^2.1.1",
     "expo": "~58.0.23",
     "expo-auth-session": "~58.0.0",
+    "expo-camera": "~58.0.14",
     "expo-constants": "~58.0.15",
     "expo-crypto": "~58.0.8",
     "expo-font": "~58.0.11",

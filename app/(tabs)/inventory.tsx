@@ -26,8 +26,10 @@ import {
 import CharacterViewer from '../../components/CharacterViewer';
 // Gives the screen the current light or dark colors.
 import { useTheme } from '../../constants/theme';
-// The starting treasures and the shape of one treasure.
-import { STARTING_TREASURES, type Treasure } from '../../constants/treasures';
+// The shared inventory (also used by the Chest tab) and the shape of its box layout.
+import { useInventory, type SlotItems } from '../../constants/inventory';
+// The shape of one treasure.
+import { type Treasure } from '../../constants/treasures';
 
 // Screens at least this wide get the side-by-side computer layout.
 const WIDE_SCREEN_MIN_WIDTH = 768;
@@ -50,40 +52,12 @@ const ARM_RAISE_RATIO = 0.4;
 // Total row width in box sizes: 5 boxes plus the 4 equal gaps between them.
 const WARDROBE_ROW_UNITS = 5 + 4 * ITEM_GAP_RATIO;
 
-// Which item sits in which box: the box number points to the treasure inside it (empty boxes are left out).
-type SlotItems = Record<number, Treasure>;
-
-// Puts the starting treasures in the first boxes: treasure 0 in box 0, treasure 1 in box 1, and so on.
-function startingSlotItems(): SlotItems {
-  // Turns the list into box-number/treasure pairs, then into a lookup object.
-  return Object.fromEntries(STARTING_TREASURES.map((treasure, index) => [index, treasure]));
-}
-
 // The Inventory tab: avatar and the regular inventory.
 export default function InventoryScreen() {
-  // Remembers which treasure is in which box; starts with the treasures in the first boxes.
-  const [slotItems, setSlotItems] = useState<SlotItems>(startingSlotItems);
+  // Reads the shared items and the move action, so treasures from the Chest tab show up here.
+  const { slotItems, moveItem } = useInventory();
   // True while the player is dragging an item, so scrolling can be paused.
   const [isDragging, setIsDragging] = useState(false);
-
-  // Moves the item in box `from` to box `to`; if `to` already has an item, the two swap.
-  function moveItem(from: number, to: number) {
-    // Builds the new layout from the latest one, so quick moves never use stale data.
-    setSlotItems((current) => {
-      // Copies the layout so React sees a new object and redraws.
-      const next = { ...current };
-      // Remembers what was in the target box (may be nothing).
-      const target = current[to];
-      // Places the dragged item in the target box.
-      next[to] = current[from];
-      // If the target had an item, it moves into the dragged item's old box.
-      if (target) next[from] = target;
-      // Otherwise the old box is now empty.
-      else delete next[from];
-      // Hands back the updated layout.
-      return next;
-    });
-  }
 
   // Reads the current theme colors.
   const { colors } = useTheme();

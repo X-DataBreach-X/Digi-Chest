@@ -23,7 +23,14 @@
       "expo-router",
       "expo-status-bar",
       "expo-maps",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Digi-Chest uses your camera to scan treasure chest QR codes.",
+          "recordAudioAndroid": false
+        }
+      ]
     ]
   }
 }
