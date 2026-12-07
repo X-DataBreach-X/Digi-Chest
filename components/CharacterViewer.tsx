@@ -14,7 +14,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Canvas, useFrame, useLoader } from './ThreeCanvas';
 
 // The bundled fish model; require() asks Metro (thanks to metro.config.js) to include the file in the app.
-const FISH_MODEL = require('../assets/models/hamburger.glb');
+const FISH_MODEL = require('../assets/models/lionfish.glb');
 // Web needs a real address to download from; phones can take the bundled file directly.
 // (The cast tells TypeScript to treat the phone version as a string; R3F's phone setup handles it.)
 const MODEL_SOURCE: string = Platform.OS === 'web' ? Asset.fromModule(FISH_MODEL).uri : FISH_MODEL;
