@@ -1,8 +1,14 @@
-// useState lets the grid remember how much space it was given.
-import { useState } from 'react';
+// useState lets the grid remember how much space it was given; useRef keeps values between draws without redrawing.
+import { useRef, useState } from 'react';
 // Built-in React Native pieces used to build the screen, read sizes, and measure space.
 import {
+  // Moves the dragged item smoothly without redrawing the whole screen.
+  Animated,
+  // Draws the treasure pictures.
+  Image,
   type LayoutChangeEvent,
+  // Follows a finger or mouse while it is held down (works on phones and computers).
+  PanResponder,
   // Tells which platform the app is running on (web, iOS, or Android).
   Platform,
   ScrollView,
@@ -20,6 +26,8 @@ import {
 import CharacterViewer from '../../components/CharacterViewer';
 // Gives the screen the current light or dark colors.
 import { useTheme } from '../../constants/theme';
+// The starting treasures and the shape of one treasure.
+import { STARTING_TREASURES, type Treasure } from '../../constants/treasures';
 
 // Screens at least this wide get the side-by-side computer layout.
 const WIDE_SCREEN_MIN_WIDTH = 768;
@@ -42,8 +50,41 @@ const ARM_RAISE_RATIO = 0.4;
 // Total row width in box sizes: 5 boxes plus the 4 equal gaps between them.
 const WARDROBE_ROW_UNITS = 5 + 4 * ITEM_GAP_RATIO;
 
+// Which item sits in which box: the box number points to the treasure inside it (empty boxes are left out).
+type SlotItems = Record<number, Treasure>;
+
+// Puts the starting treasures in the first boxes: treasure 0 in box 0, treasure 1 in box 1, and so on.
+function startingSlotItems(): SlotItems {
+  // Turns the list into box-number/treasure pairs, then into a lookup object.
+  return Object.fromEntries(STARTING_TREASURES.map((treasure, index) => [index, treasure]));
+}
+
 // The Inventory tab: avatar and the regular inventory.
 export default function InventoryScreen() {
+  // Remembers which treasure is in which box; starts with the treasures in the first boxes.
+  const [slotItems, setSlotItems] = useState<SlotItems>(startingSlotItems);
+  // True while the player is dragging an item, so scrolling can be paused.
+  const [isDragging, setIsDragging] = useState(false);
+
+  // Moves the item in box `from` to box `to`; if `to` already has an item, the two swap.
+  function moveItem(from: number, to: number) {
+    // Builds the new layout from the latest one, so quick moves never use stale data.
+    setSlotItems((current) => {
+      // Copies the layout so React sees a new object and redraws.
+      const next = { ...current };
+      // Remembers what was in the target box (may be nothing).
+      const target = current[to];
+      // Places the dragged item in the target box.
+      next[to] = current[from];
+      // If the target had an item, it moves into the dragged item's old box.
+      if (target) next[from] = target;
+      // Otherwise the old box is now empty.
+      else delete next[from];
+      // Hands back the updated layout.
+      return next;
+    });
+  }
+
   // Reads the current theme colors.
   const { colors } = useTheme();
   // Builds the styles using those colors.
@@ -131,6 +172,14 @@ export default function InventoryScreen() {
         minCount={INVENTORY_SLOT_COUNT}
         fillHeight={isWide}
         scrollable={isWide}
+        // Pauses this grid's own scrolling while an item is dragged.
+        scrollEnabled={!isDragging}
+        // Which treasure is in which box.
+        slotItems={slotItems}
+        // Called when an item is dropped on another box.
+        onMoveItem={moveItem}
+        // Called when a drag starts (true) or ends (false).
+        onDragChange={setIsDragging}
         styles={styles}
       />
     </View>
@@ -158,7 +207,12 @@ export default function InventoryScreen() {
   // Phone layout: every section stacked in a scrollable column.
   return (
     // Lets the player scroll when the sections are taller than the phone.
-    <ScrollView style={styles.screen} contentContainerStyle={styles.phoneColumn}>
+    // scrollEnabled pauses page scrolling while an item is dragged, so the finger moves the item instead.
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={styles.phoneColumn}
+      scrollEnabled={!isDragging}
+    >
       {/* First: the avatar. */}
       {avatarSection}
       {/* Second: the equipment. */}
@@ -196,6 +250,14 @@ type SlotGridProps = {
   fillHeight: boolean;
   // True to put the grid in its own scroll area; optional, so it is off unless asked for.
   scrollable?: boolean;
+  // False pauses the grid's scroll area (used while dragging an item).
+  scrollEnabled: boolean;
+  // Which treasure is in which box.
+  slotItems: SlotItems;
+  // Moves an item from one box number to another.
+  onMoveItem: (from: number, to: number) => void;
+  // Reports when a drag starts (true) or ends (false).
+  onDragChange: (dragging: boolean) => void;
   // The screen's styles, so the boxes match the current theme.
   styles: ReturnType<typeof createStyles>;
 };
@@ -207,7 +269,16 @@ function slotsThatFit(length: number) {
 }
 
 // Draws a grid of empty item boxes that fills the space it is given.
-function SlotGrid({ minCount, fillHeight, scrollable = false, styles }: SlotGridProps) {
+function SlotGrid({
+  minCount,
+  fillHeight,
+  scrollable = false,
+  scrollEnabled,
+  slotItems,
+  onMoveItem,
+  onDragChange,
+  styles,
+}: SlotGridProps) {
   // Remembers the grid's measured width and height (zero until the first measurement).
   const [size, setSize] = useState({ width: 0, height: 0 });
   // Remembers how tall the visible part of the scroll area is (only used when scrollable).
@@ -237,6 +308,53 @@ function SlotGrid({ minCount, fillHeight, scrollable = false, styles }: SlotGrid
   const rows = scrollable ? Math.max(fitRows, minRows) : fillHeight ? fitRows : minRows;
   // Draws nothing until the grid has been measured, then fills every row completely.
   const count = size.width > 0 ? columns * rows : 0;
+  // Distance from one box's left edge to the next box's left edge (box plus gap).
+  const step = SLOT_SIZE + SLOT_GAP;
+  // Total width of one full row of boxes and gaps.
+  const rowWidth = columns * SLOT_SIZE + (columns - 1) * SLOT_GAP;
+  // Empty space left of the first box, because rows are centered in the grid.
+  const leftOffset = (size.width - rowWidth) / 2;
+
+  // Works out which box an item was dropped on, from its starting box and how far it moved.
+  // Returns -1 when it was dropped outside the grid.
+  function findDropSlot(fromIndex: number, dx: number, dy: number) {
+    // The center of the starting box, measured from the grid's top left corner.
+    const startX = leftOffset + (fromIndex % columns) * step + SLOT_SIZE / 2;
+    // The vertical center of the starting box.
+    const startY = Math.floor(fromIndex / columns) * step + SLOT_SIZE / 2;
+    // Which column the moved center landed in.
+    const column = Math.floor((startX + dx - leftOffset) / step);
+    // Which row the moved center landed in.
+    const row = Math.floor((startY + dy) / step);
+    // Dropped past the left/right edge or above/below the boxes: no box.
+    if (column < 0 || column >= columns || row < 0 || row >= rows) return -1;
+    // Turns the row and column back into a box number.
+    return row * columns + column;
+  }
+
+  // Remembers which box's item is being dragged (-1 means none).
+  const [draggingIndex, setDraggingIndex] = useState(-1);
+
+  // Called when a drag starts or ends on box `index`.
+  function handleDragChange(index: number, dragging: boolean) {
+    // Raises that box while dragging, and lowers it again afterward.
+    setDraggingIndex(dragging ? index : -1);
+    // Lets the screen pause or resume scrolling.
+    onDragChange(dragging);
+  }
+
+  // Called when an item is let go: moves it if it landed on a different box.
+  // Returns true if it moved, so the item knows whether to slide back.
+  function handleDrop(fromIndex: number, dx: number, dy: number) {
+    // Finds the box under the dropped item.
+    const target = findDropSlot(fromIndex, dx, dy);
+    // Outside the grid or back on its own box: nothing to move.
+    if (target < 0 || target === fromIndex) return false;
+    // Moves (or swaps) the item into the new box.
+    onMoveItem(fromIndex, target);
+    // Tells the item the move happened.
+    return true;
+  }
 
   // The grid of boxes, shared by the scrolling and non-scrolling versions.
   const grid = (
@@ -245,8 +363,22 @@ function SlotGrid({ minCount, fillHeight, scrollable = false, styles }: SlotGrid
     <View style={[styles.slotGrid, fillHeight && !scrollable && styles.fill]} onLayout={handleLayout}>
       {/* Makes a list of `count` numbers and draws one box for each. */}
       {Array.from({ length: count }, (_, index) => (
-        // One empty box; key keeps React's list tracking correct.
-        <View key={index} style={styles.slot} />
+        // One box; key keeps React's list tracking correct.
+        // The box being dragged from is raised so its item draws on top of the other boxes.
+        <View key={index} style={[styles.slot, index === draggingIndex && styles.raisedSlot]}>
+          {/* If this box holds a treasure, draw it as an item the player can drag. */}
+          {slotItems[index] && (
+            // key uses the treasure's id so React treats a moved item as a fresh one in its new box.
+            <DraggableItem
+              key={slotItems[index].id}
+              treasure={slotItems[index]}
+              slotIndex={index}
+              onDrop={handleDrop}
+              onDragChange={(dragging) => handleDragChange(index, dragging)}
+              styles={styles}
+            />
+          )}
+        </View>
       ))}
     </View>
   );
@@ -258,10 +390,91 @@ function SlotGrid({ minCount, fillHeight, scrollable = false, styles }: SlotGrid
   return (
     // Fills the section, measures its visible height, and keeps the bar visible on Android.
     // scrollArea also colors the bar on web to match the theme.
-    <ScrollView style={styles.scrollArea} onLayout={handleScrollLayout} persistentScrollbar>
+    // scrollEnabled pauses scrolling while an item is dragged.
+    <ScrollView
+      style={styles.scrollArea}
+      onLayout={handleScrollLayout}
+      persistentScrollbar
+      scrollEnabled={scrollEnabled}
+    >
       {/* The boxes; anything below the visible area is reached by scrolling. */}
       {grid}
     </ScrollView>
+  );
+}
+
+// Describes the values DraggableItem needs.
+type DraggableItemProps = {
+  // The treasure to draw.
+  treasure: Treasure;
+  // The number of the box it sits in.
+  slotIndex: number;
+  // Called when it is let go; returns true if it moved to another box.
+  onDrop: (fromIndex: number, dx: number, dy: number) => boolean;
+  // Called when a drag starts (true) or ends (false).
+  onDragChange: (dragging: boolean) => void;
+  // The screen's styles, so the item matches the current theme.
+  styles: ReturnType<typeof createStyles>;
+};
+
+// Draws one treasure that follows the mouse or finger while held, then drops into a box.
+function DraggableItem({ treasure, slotIndex, onDrop, onDragChange, styles }: DraggableItemProps) {
+  // How far the item has been pulled from its box; kept between draws without redrawing.
+  const offset = useRef(new Animated.ValueXY()).current;
+  // Always holds the newest values, because the drag handlers below are made only once.
+  const latest = useRef({ slotIndex, onDrop, onDragChange });
+  // Updates those values on every draw (for example after the grid is resized).
+  latest.current = { slotIndex, onDrop, onDragChange };
+
+  // Sets up the drag handlers once and keeps them for the item's whole life.
+  const panResponder = useRef(
+    // Builds a handler that tracks a press, its movement, and its release.
+    PanResponder.create({
+      // Claims the press as soon as the item is touched or clicked.
+      onStartShouldSetPanResponder: () => true,
+      // Also claims it if movement starts on the item.
+      onMoveShouldSetPanResponder: () => true,
+      // Refuses to hand the drag over to a scroll area halfway through.
+      onPanResponderTerminationRequest: () => false,
+      // The press started: tell the screen a drag is happening.
+      onPanResponderGrant: () => latest.current.onDragChange(true),
+      // While moving: copy the distance moved (dx, dy) into the item's offset so it follows.
+      onPanResponderMove: Animated.event([null, { dx: offset.x, dy: offset.y }], {
+        // The offset is read by normal layout code, which the native driver can't do on web.
+        useNativeDriver: false,
+      }),
+      // Let go: try to drop it into the box underneath.
+      onPanResponderRelease: (_, gesture) => {
+        // The drag is over, so scrolling can resume.
+        latest.current.onDragChange(false);
+        // Asks the grid to move the item; true means it landed in a new box.
+        const moved = latest.current.onDrop(latest.current.slotIndex, gesture.dx, gesture.dy);
+        // Moved: the item is redrawn in its new box, so this one's offset is cleared at once.
+        if (moved) offset.setValue({ x: 0, y: 0 });
+        // Not moved: slide it smoothly back to where it started.
+        else Animated.spring(offset, { toValue: { x: 0, y: 0 }, useNativeDriver: false }).start();
+      },
+      // Something else stole the press (for example a phone call): end the drag.
+      onPanResponderTerminate: () => {
+        // The drag is over, so scrolling can resume.
+        latest.current.onDragChange(false);
+        // Slides the item back to its box.
+        Animated.spring(offset, { toValue: { x: 0, y: 0 }, useNativeDriver: false }).start();
+      },
+    }),
+  ).current;
+
+  // Returns the item.
+  return (
+    // A moving layer that shifts by the drag offset; the drag handlers are attached to it.
+    <Animated.View
+      style={[styles.item, { transform: offset.getTranslateTransform() }]}
+      {...panResponder.panHandlers}
+    >
+      {/* The treasure's picture, scaled to fit inside the box without stretching. */}
+      {/* accessibilityLabel lets screen readers say the item's name. */}
+      <Image source={treasure.image} style={styles.itemImage} accessibilityLabel={treasure.name} />
+    </Animated.View>
   );
 }
 
@@ -385,6 +598,30 @@ function createStyles(colors: ReturnType<typeof useTheme>['colors']) {
       borderColor: colors.border,
       // Slightly rounded corners.
       borderRadius: 4,
+    },
+    // The box whose item is being dragged.
+    raisedSlot: {
+      // Draws it above the other boxes so the dragged item isn't hidden behind them.
+      zIndex: 1,
+    },
+    // The moving layer that holds a treasure picture.
+    item: {
+      // Fills the whole box.
+      flex: 1,
+      // Space between the picture and the box edge.
+      padding: 6,
+      // Web only: shows a pointing hand on hover and stops the drag from selecting text.
+      // "as const" tells TypeScript these are exact allowed values, not any string.
+      ...(Platform.OS === 'web' && { cursor: 'pointer' as const, userSelect: 'none' as const }),
+    },
+    // The treasure picture itself.
+    itemImage: {
+      // Fills the item layer's width.
+      width: '100%',
+      // Fills the item layer's height.
+      height: '100%',
+      // Shrinks the picture to fit without stretching or cropping it.
+      resizeMode: 'contain',
     },
     // Holds the Pack name and box in the Wardrobe panel's top right corner.
     packCorner: {
