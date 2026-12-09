@@ -71,6 +71,13 @@ Digi-Chest/
 
 The schema, connector, operations, and seed data are kept separate because Firebase Data Connect treats them as different inputs. The operations can remain together in `queries.gql`; split them into more files only when the file becomes difficult to navigate.
 
+## Software Features
+| Feature Name               |        Status      | Description                                                                                                                          |
+| -------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Dynamic Map                | Partially Complete | A basic google map that shows where the user is and follows as the user walks. The following the user part of the map is incomplete. |
+| Settings (Profile Section) | Partially Complete |                                                                                                                                      |
+
+
 ## Firebase Data Connect workflow
 
 The generated SDK is derived from `dataconnect/schema` and `dataconnect/example`. Regenerate it after changing either the schema or operations:
@@ -107,3 +114,23 @@ Add the project's license information here.
 
 ## Map Tab Information
 - Run npx expo install expo-maps (expo-maps)
+
+## Project Reflections:
+
+### What we learned:
+1. It's not easy to evenly distribute work
+2. Working around everyone's schedule is difficult
+3. Learning with A.I. is tricky. If you over-rely on it, it can do what you want it to, but you won't understand.
+4. Coordinating/Pushing code to a repo with multiple people is challenging.
+
+### What can be improved:
+1. Communication can be improved between team members when they are absent.
+2. The pushing of all of our code to the main branch of the repo can also be coordinated better.
+3. Our documentation can be better formatted and better documented.
+4. Assign better roles to each team member.
+
+### Future Plans for the project:
+1. 3D character in place of blue dot on the interactive map.
+2. User sign-in page implemented
+3. 
+4. 
