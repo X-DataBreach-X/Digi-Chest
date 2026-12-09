@@ -131,6 +131,6 @@ Add the project's license information here.
 
 ### Future Plans for the project:
 1. 3D character in place of blue dot on the interactive map.
-2. User sign-in page implemented
-3. 
-4. 
+2. User sign-in page implemented.
+3. Make the QR Code available on the map.
+4. Have multiple users have their separate inventories and characters.
